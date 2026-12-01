@@ -1,0 +1,68 @@
+name: Update post index
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'posts/**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-post-index
+
+jobs:
+  update-index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - name: Generate README links
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.parse import quote
+          import html
+          import re
+
+          readme = Path("README.md")
+          original = readme.read_text(encoding="utf-8")
+          start = "<!-- POSTS:START -->"
+          end = "<!-- POSTS:END -->"
+          if original.count(start) != 1 or original.count(end) != 1:
+              raise SystemExit("README.md requires one pair of POSTS markers.")
+
+          before, _, rest = original.partition(start)
+          _, found_end, after = rest.partition(end)
+          if not found_end:
+              raise SystemExit("README.md POSTS markers are in the wrong order.")
+
+          links = []
+          for post in sorted(Path("posts").rglob("*.md")):
+              if not post.is_file():
+                  continue
+              title = html.escape(" ".join(post.stem.replace("-", " ").split()))
+              title = re.sub(r"([\\[\]*_~\x60])", r"\\\1", title)
+              url = quote(post.as_posix(), safe="/")
+              links.append(f"- [{title}](./{url})")
+
+          index = "\n".join(links) or "아직 등록된 글이 없습니다."
+          updated = f"{before}{start}\n\n{index}\n\n{end}{after}"
+          if updated != original:
+              readme.write_text(updated, encoding="utf-8")
+          PY
+
+      - name: Commit updated README
+        run: |
+          if git diff --quiet -- README.md; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- README.md
+          git commit -m "Update post index"
+          git push origin HEAD:main
